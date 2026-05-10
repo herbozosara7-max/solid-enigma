@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Square Warfare: Texture Update</title>
+    <style>
+        * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+        body { margin: 0; padding: 0; overflow: hidden; background: #000; font-family: sans-serif; touch-action: none; }
+        canvas { display: block; background: #111; }
+        
+        /* Capas de Menú */
+        .overlay { 
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%; 
+            background: rgba(0,0,0,0.95); display: flex; flex-direction: column; 
+            align-items: center; justify-content: center; z-index: 20; color: white; 
+            text-align: center;
+        }
+        .btn { 
+            padding: 15px; margin: 10px; width: 220px; font-size: 18px; 
+            border-radius: 12px; border: 2px solid white; background: #333; 
+            color: white; font-weight: bold; cursor: pointer;
+        }
+        
+        /* Controles Móviles */
+        .controls { position: absolute; bottom: 20px; left: 0; width: 100%; display: flex; justify-content: space-between; padding: 0 20px; pointer-events: none; }
+        .dpad { display: grid; grid-template-columns: repeat(3, 65px); gap: 8px; pointer-events: auto; }
+        .btn-dir { width: 65px; height: 65px; background: rgba(255,255,255,0.2); border-radius: 50%; display: flex; align-items: center; justify-content: center; color: white; border: 1px solid white; font-size: 24px; }
+        .btn-fire { width: 100px; height: 100px; background: rgba(255,0,0,0.6); border-radius: 50%; border: 4px solid white; color: white; display: flex; align-items: center; justify-content: center; pointer-events: auto; font-size: 18px; font-weight: bold; }
+    </style>
+</head>
+<body>
+
+<div id="menu" class="overlay">
+    <h1 style="letter-spacing: 5px; color: yellow;">SQUARE WARFARE</h1>
+    <p>Selecciona tu arma:</p>
+    <button class="btn" onclick="setWeapon('sniper')">Sniper</button>
+    <button class="btn" onclick="setWeapon('minigun')">Minigun</button>
+    <button class="btn" onclick="setWeapon('lanzallamas')" style="color:orange; border-color:orange;">🔥 LANZALLAMAS 🔥</button>
+    <button id="start-btn" class="btn" style="display:none; background:green; margin-top: 30px;" onclick="startGame()">¡EMPEZAR JUEGO!</button>
+</div>
+
+<div id="death-screen" class="overlay" style="display:none;">
+    <h1 style="color: red; font-size: 50px; margin-bottom: 5px;">HAS MUERTO</h1>
+    <p id="final-score" style="font-size: 24px; color: #aaa; margin-bottom: 30px;"></p>
+    <button class="btn" style="background: #ffffff; color: black; font-size: 22px;" onclick="respawn()">RESPAWN</button>
+</div>
+
+<canvas id="gameCanvas"></canvas>
+
+<div class="controls" id="ui" style="display:none;">
+    <div class="dpad">
+        <div></div> <div class="btn-dir" id="u">↑</div> <div></div>
+        <div class="btn-dir" id="l">←</div> <div class="btn-dir" id="d">↓</div> <div class="btn-dir" id="r">→</div>
+    </div>
+    <div class="btn-fire" id="f">PUM!</div>
+</div>
+
+<script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    
+    // --- NUEVO: Cargar textura del jugador ---
+    const playerImg = new Image();
+    playerImg.src = 'soldado.png'; // Asegúrate de que este archivo esté en la misma carpeta en GitHub
+    let imgLoaded = false;
+    playerImg.onload = () => { imgLoaded = true; };
+    // ------------------------------------------
+
+    // Variables de Estado
+    let weapon = "";
+    let running = false;
+    let frames = 0;
+    let enemiesKilled = 0;
+    let spawnRate = 3000;
+    let spawnTimer;
+
+    // Entidades (Ajustado tamaño del jugador para que coincida con la imagen)
+    let player = { x: 0, y: 0, w: 48, h: 48, hp: 100, speed: 5 };
+    let bullets = [];
+    let enemyBullets = [];
+    let enemies = [];
+    let boss = null;
+    let input = { u:false, d:false, l:false, r:false };
+
+    function init() {
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight;
+        player.x = canvas.width/2;
+        player.y = canvas.height/2;
+    }
+    window.addEventListener('resize', init);
+    init();
+
+    // Configurar botones de control
+    function setupBtn(id, key) {
+        const el = document.getElementById(id);
+        el.addEventListener('touchstart', (e) => { e.preventDefault(); input[key] = true; });
+        el.addEventListener('touchend', (e) => { e.preventDefault(); input[key] = false; });
+    }
+    setupBtn('u','u'); setupBtn('d','d'); setupBtn('l','l'); setupBtn('r','r');
+    document.getElementById('f').addEventListener('touchstart', (e) => { e.preventDefault(); shoot(); });
+
+    function setWeapon(w) { 
+        weapon = w; 
+        document.getElementById('start-btn').style.display = "block"; 
+    }
+
+    function startGame() {
+        document.getElementById('menu').style.display = "none";
+        document.getElementById('ui').style.display = "flex";
+        running = true;
+        spawnManager();
+        loop();
+    }
+
+    function spawnManager() {
+        if(!running) return;
+        if(!boss) {
+            spawnEnemy();
+            if (enemiesKilled >= 50 && enemiesKilled % 50 !== 0) spawnEnemy(); 
+        }
+        spawnTimer = setTimeout(spawnManager, spawnRate);
+    }
+
+    function respawn() {
+        player.hp = 100;
+        enemiesKilled = 0;
+        spawnRate = 3000;
+        enemies = [];
+        bullets = [];
+        enemyBullets = [];
+        boss = null;
+        frames = 0;
+        weapon = "";
+        
+        init();
+
+        clearTimeout(spawnTimer);
+        document.getElementById('death-screen').style.display = "none";
+        document.getElementById('menu').style.display = "flex";
+        document.getElementById('start-btn').style.display = "none";
+        document.getElementById('ui').style.display = "none";
+        running = false;
+    }
+
+    function shoot() {
+        if(!running) return;
+        // Lanzallamas quita 5.1, otros 3.4
+        let dmg = (weapon === 'lanzallamas') ? 5.1 : 3.4;
+        let color = (weapon === 'lanzallamas') ? 'orange' : 'cyan';
+        bullets.push({ x: player.x + player.w/2, y: player.y + player.h/2, dmg: dmg, color: color });
+    }
+
+    function spawnEnemy(isGuard = false, xPos, yPos) {
+        let x, y;
+        if(isGuard) { 
+            x = xPos; y = yPos; 
+        } else {
+            let side = Math.floor(Math.random() * 4);
+            if(side === 0) { x = Math.random()*canvas.width; y = -50; }
+            else if(side === 1) { x = Math.random()*canvas.width; y = canvas.height+50; }
+            else if(side === 2) { x = -50; y = Math.random()*canvas.height; }
+            else { x = canvas.width+50; y = Math.random()*canvas.height; }
+        }
+        enemies.push({ x: x, y: y, w: 40, h: 40, hp: 10.2 });
+    }
+
+    function spawnBoss() {
+        boss = { x: canvas.width + 100, y: canvas.height/2, w: 100, h: 100, hp: 100 };
+        spawnEnemy(true, canvas.width + 150, canvas.height/2 - 80);
+        spawnEnemy(true, canvas.width + 150, canvas.height/2 + 80);
+    }
+
+    function loop() {
+        if(!running) return;
+        ctx.fillStyle = "#111";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        frames++;
+
+        if(enemiesKilled > 0 && enemiesKilled % 50 === 0 && !boss) spawnBoss();
+
+        if(input.u && player.y > 0) player.y -= player.speed;
+        if(input.d && player.y < canvas.height - player.h) player.y += player.speed;
+        if(input.l && player.x > 0) player.x -= player.speed;
+        if(input.r && player.x < canvas.width - player.w) player.x += player.speed;
+
+        // --- ACTUALIZADO: Dibujar imagen envés de cuadrado ---
+        if (imgLoaded) {
+            // Dibujamos la imagen en la posición del jugador
+            ctx.drawImage(playerImg, player.x, player.y, player.w, player.h);
+        } else {
+            // Fallback por si no carga la imagen (cuadrado amarillo)
+            ctx.fillStyle = "yellow";
+            ctx.fillRect(player.x, player.y, player.w, player.h);
+        }
+        // --------------------------------------------------------
+
+        bullets.forEach((b, i) => {
+            let target = boss || enemies[0];
+            if(target) {
+                let dx = (target.x + target.w/2) - b.x;
+                let dy = (target.y + target.h/2) - b.y;
+                let dist = Math.sqrt(dx*dx + dy*dy);
+                b.x += (dx/dist) * 12; b.y += (dy/dist) * 12;
+            } else { b.x += 12; }
+            
+            ctx.fillStyle = b.color;
+            ctx.beginPath(); ctx.arc(b.x, b.y, 8, 0, Math.PI*2); ctx.fill();
+
+            enemies.forEach((en, ei) => {
+                if(b.x > en.x && b.x < en.x+en.w && b.y > en.y && b.y < en.y+en.h) {
+                    en.hp -= b.dmg; bullets.splice(i, 1);
+                    if(en.hp <= 0) { enemies.splice(ei, 1); enemiesKilled++; }
+                }
+            });
+
+            if(boss && b.x > boss.x && b.x < boss.x+boss.w && b.y > boss.y && b.y < boss.y+boss.h) {
+                boss.hp -= b.dmg; bullets.splice(i, 1);
+                if(boss.hp <= 0) { boss = null; enemiesKilled++; spawnRate = 1500; }
+            }
+        });
+
+        enemies.forEach((en, i) => {
+            let dx = (player.x + player.w/2) - en.x; let dy = (player.y + player.h/2) - en.y;
+            let dist = Math.sqrt(dx*dx + dy*dy);
+            en.x += (dx/dist) * 1.8; en.y += (dy/dist) * 1.8;
+            
+            ctx.fillStyle = "red"; ctx.fillRect(en.x, en.y, 40, 40);
+            ctx.fillStyle = "green"; ctx.fillRect(en.x + 20, en.y, 20, 40);
+            ctx.fillStyle = "white"; ctx.fillText("N", en.x+25, en.y+25);
+
+            if(frames % 120 === 0) {
+                let edx = (player.x + player.w/2) - en.x; let edy = (player.y + player.h/2) - en.y;
+                let edist = Math.sqrt(edx*edx + edy*edy);
+                enemyBullets.push({ x: en.x+20, y: en.y+20, vx: (edx/edist)*5, vy: (edy/edist)*5 });
+            }
+        });
+
+        if(boss) {
+            let bdx = (player.x + player.w/2) - boss.x; let bdy = (player.y + player.h/2) - boss.y;
+            let bdist = Math.sqrt(bdx*bdx + bdy*bdy);
+            if(bdist > 200) { boss.x += (bdx/bdist)*1; boss.y += (bdy/bdist)*1; }
+            
+            ctx.fillStyle = "#800"; ctx.fillRect(boss.x, boss.y, boss.w, boss.h);
+            ctx.fillStyle = "black";
+            ctx.beginPath(); ctx.moveTo(boss.x, boss.y); ctx.lineTo(boss.x+15, boss.y-35); ctx.lineTo(boss.x+30, boss.y); ctx.fill();
+            ctx.beginPath(); ctx.moveTo(boss.x+70, boss.y); ctx.lineTo(boss.x+85, boss.y-35); ctx.lineTo(boss.x+100, boss.y); ctx.fill();
+
+            if(frames % 80 === 0) {
+                let edx = (player.x + player.w/2) - boss.x; let edy = (player.y + player.h/2) - boss.y;
+                let edist = Math.sqrt(edx*edx + edy*edy);
+                enemyBullets.push({ x: boss.x+50, y: boss.y+50, vx: (edx/edist)*6, vy: (edy/edist)*6 });
+            }
+        }
+
+        enemyBullets.forEach((eb, i) => {
+            eb.x += eb.vx; eb.y += eb.vy;
+            ctx.fillStyle = "magenta"; ctx.fillRect(eb.x, eb.y, 10, 10);
+            if(eb.x > player.x && eb.x < player.x+player.w && eb.y > player.y && eb.y < player.y+player.h) {
+                player.hp -= 8; enemyBullets.splice(i, 1);
+            }
+        });
+
+        ctx.fillStyle = "white"; ctx.font = "bold 20px Arial";
+        ctx.fillText("HP: " + Math.floor(player.hp), 20, 40);
+        ctx.fillText("BAJAS: " + enemiesKilled, 20, 70);
+        if(boss) ctx.fillText("BOSS HP: " + Math.ceil(boss.hp), canvas.width - 160, 40);
+
+        if(player.hp <= 0) { 
+            running = false;
+            document.getElementById('death-screen').style.display = "flex";
+            document.getElementById('final-score').innerText = "Eliminaste a " + enemiesKilled + " enemigos";
+            document.getElementById('ui').style.display = "none";
+        } else {
+            requestAnimationFrame(loop);
+        }
+    }
+</script>
+</body>
+</html>
